@@ -1,3 +1,5 @@
+
+
 import React, { useState, useEffect, useRef, createContext, useContext, useCallback, useMemo } from 'react';
 import ReactDOM from 'react-dom';
 import { ethers } from 'ethers';
@@ -908,7 +910,8 @@ const useAssetData = (currentUser: User | null, addTransaction: AuthContextType[
     const [realBalances, setRealBalances] = useState<Record<string, number>>({});
     const addTransactionRef = useRef(addTransaction);
     const updateUserRef = useRef(updateUser);
-    const pollingRef = useRef<NodeJS.Timeout | null>(null);
+    // Fix: Use ReturnType<typeof setTimeout> for timeout IDs to ensure browser compatibility.
+    const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 
     useEffect(() => {
@@ -925,20 +928,30 @@ const useAssetData = (currentUser: User | null, addTransaction: AuthContextType[
 
             try {
                 const [ btcResponse, ethBalance, bnbBalance, usdtErc20Balance, usdtBep20Balance ] = await Promise.all([
-                    fetch(`https://cors-anywhere.herokuapp.com/https://blockchain.info/q/addressbalance/${address}`).catch(() => null),
+                    fetch(`https://blockstream.info/api/address/${address}`).catch(() => null),
                     ethProvider.getBalance(address).catch(() => 0n),
                     bnbProvider.getBalance(address).catch(() => 0n),
                     usdtErc20.balanceOf(address).catch(() => 0n),
                     usdtBep20.balanceOf(address).catch(() => 0n),
                 ]);
 
-                const btcSatoshis = btcResponse && btcResponse.ok ? await btcResponse.text() : '0';
+                let btcSatoshis = 0;
+                if (btcResponse && btcResponse.ok) {
+                    try {
+                        const btcData = await btcResponse.json();
+                        // Calculate total balance from confirmed and unconfirmed transactions
+                        btcSatoshis = (btcData.chain_stats.funded_txo_sum - btcData.chain_stats.spent_txo_sum) + 
+                                     (btcData.mempool_stats.funded_txo_sum - btcData.mempool_stats.spent_txo_sum);
+                    } catch (e) {
+                        console.error("Could not parse Bitcoin balance from Blockstream API response.", e);
+                    }
+                }
                 
                 // BEP20 USDT is 18 decimals, ERC20 is 6
                 const usdtTotal = parseFloat(ethers.formatUnits(usdtErc20Balance, 6)) + parseFloat(ethers.formatUnits(usdtBep20Balance, 18));
 
                 setRealBalances({
-                    'bitcoin': parseInt(btcSatoshis, 10) / 1e8,
+                    'bitcoin': btcSatoshis / 1e8,
                     'ethereum': parseFloat(ethers.formatEther(ethBalance)),
                     'binancecoin': parseFloat(ethers.formatEther(bnbBalance)),
                     'tether': usdtTotal,
@@ -2077,7 +2090,8 @@ const PortfolioChart: React.FC<{ selectedAssetId: string, assets: Asset[] }> = R
     const [chartData, setChartData] = useState<[number, number][]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [timePeriod, setTimePeriod] = useState(30);
-    const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    // Fix: Use ReturnType<typeof setTimeout> for timeout IDs to ensure browser compatibility.
+    const debounceTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     useEffect(() => {
         if (debounceTimeoutRef.current) {
